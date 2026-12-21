@@ -1,0 +1,95 @@
+# Mirror Styles
+
+GTA VI single-player mod (VISE plugin).
+
+**Download:** see [Releases](../../releases) (`Mirror-Styles-1.0.0.zip`, with checksums).
+
+The safehouse mirror normally only lets you trim or shave. With this mod, every
+hairstyle, beard and makeup you have bought at a salon or barber shows up at the
+safehouse mirror, and you can switch between them for free, as often as you like.
+
+  * Lucia: hairstyles and makeup. Jason: hairstyles and beards.
+  * Magazine styles you have unlocked (by scanning the magazine) are included.
+  * A style you buy shows up at the mirror right away, no restart needed.
+  * No more "Current hair is too short": long styles can be picked after short ones.
+  * Nothing is unlocked that you have not bought or unlocked yourself.
+
+Everything happens in memory while the game runs. No game file is modified, and
+this download contains no game files, code or assets.
+
+
+## Requirements
+  * GTA VI v1.0.2.1, played on PC with a runner that loads VISE (LMB, VODKA, ...).
+  * VISE 0.8 or newer, with its Luau runtime (plugins\vise-luau.asi) enabled.
+  * Your own copy of the game.
+
+
+## Install
+1. Close the game.
+2. Find your VISE folder: the one that contains vise.ini, plugins\ and scripts\
+   (for LMB this is the bin folder).
+3. Copy the "plugins" and "scripts" folders from this zip into it, so you get:
+       plugins\mirror.asi
+       plugins\mirror.txt
+       scripts\mirror_tracker.luau
+       scripts\lib\mirror_candidates.luau
+4. Start the game, load your save, and go to a safehouse mirror.
+
+The tracker checks your inventory every 2 seconds. Styles you already owned before
+installing are picked up within about 20 seconds of loading your save.
+
+
+## Uninstall
+Close the game and delete the four files above. Optionally delete
+scripts\.data\mirror_tracker.json (the list of styles the tracker has seen).
+
+
+## Files And Logs
+  plugins\mirror.asi                 the plugin (C++, source in the "source" folder)
+  plugins\mirror.txt                 data: where the mirror lists and prices are in the
+                                     game's catalogs (v1.0.2.1). Do not edit.
+  plugins\mirror.log                 log, written by the plugin
+  scripts\mirror_tracker.luau        notes which salon / barber styles you own
+  scripts\lib\mirror_candidates.luau the 254 styles it watches
+  scripts\.data\mirror_tracker.json  styles seen so far (written by VISE)
+
+If something does not work, mirror.log says what was found and what was changed.
+The plugin checks every value before writing it; if a value is not what it
+expects (another game version, another mod changing the same thing), it writes
+nothing and says so in the log.
+
+
+## How It Works
+  1. The game keeps its shop catalog in memory exactly as it is on disk. The
+     mirror is one of its "shops", with a short list per category. The plugin
+     copies each list to its own memory, adds the Magazine styles and the styles
+     you own, and points the game to the new list. New purchases are appended live.
+  2. The mirror only applies styles that use the mirror's (free) tariff. For the
+     styles added, the salon tariff is switched to the mirror tariff and its
+     price set to 0 in the price catalog in memory.
+  3. The "too short" message comes from a length check in the game's "shared"
+     script. The plugin changes 8 values there so the check never finds the worn
+     hair piece. It waits until the script has fully loaded (5 seconds intact
+     in memory) before touching it.
+
+
+## Known Limits
+  * Only works with game version 1.0.2.1.
+  * Hair colours and creative styles are not added (the mirror has no category
+    for them).
+  * Mods that also change the mirror shop or the "shared" script may conflict.
+
+
+## Building From Source
+Visual Studio 2022 (x64 tools): run `src\build.bat`, which produces `mirror.asi`.
+The other files of the release are in `package/`.
+sites.h holds the 8 script locations (24 bytes before each value, used to
+recognise the place, and the original 4-byte value).
+
+
+## Disclaimer
+Fan-made, free, single-player only. Do not use online. Not affiliated with or
+endorsed by Rockstar Games or Take-Two Interactive. Grand Theft Auto and GTA VI
+are trademarks of Take-Two Interactive. Use at your own risk.
+
+License: MIT (see LICENSE.txt).

@@ -1,0 +1,8 @@
+# build output
+*.asi
+*.obj
+*.exp
+*.lib
+*.pdb
+*.log
+*.zip
