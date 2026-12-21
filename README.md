@@ -2,6 +2,8 @@
 
 GTA VI single-player mod (VISE plugin).
 
+![Hairstyle at the mirror](screenshots/mirror-hairstyle.webp)
+
 **Download:** see [Releases](../../releases) (`Mirror-Styles-1.0.0.zip`, with checksums).
 
 The safehouse mirror normally only lets you trim or shave. With this mod, every
