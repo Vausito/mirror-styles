@@ -25,22 +25,33 @@ this download contains no game files, code or assets.
 
 
 ## Install
+Easy way:
+1. Close the game and extract the whole zip anywhere.
+2. Double-click Install.cmd. It looks for your LMB and VODKA installs (and other
+   VISE runners), shows which ones have VISE, and installs where you choose.
+   If yours is not listed, pick [B] and select the folder that contains
+   vise_core.dll (VODKA: the vodka.exe folder; LMB: the bin folder).
+   The installer is a plain PowerShell script (installer\install.ps1): it only
+   copies the 4 files below, nothing else.
+
+By hand:
 1. Close the game.
 2. Find your VISE folder: the one that contains vise.ini, plugins\ and scripts\
-   (for LMB this is the bin folder).
+   (LMB: the bin folder; VODKA: the vodka.exe folder).
 3. Copy the "plugins" and "scripts" folders from this zip into it, so you get:
        plugins\mirror.asi
        plugins\mirror.txt
        scripts\mirror_tracker.luau
        scripts\lib\mirror_candidates.luau
-4. Start the game, load your save, and go to a safehouse mirror.
 
+Then start the game, load your save, and go to a safehouse mirror.
 The tracker checks your inventory every 2 seconds. Styles you already owned before
 installing are picked up within about 20 seconds of loading your save.
 
 
 ## Uninstall
-Close the game and delete the four files above. Optionally delete
+Close the game, run Install.cmd, pick your install and choose [R]emove.
+Or delete the four files above by hand. Optionally delete
 scripts\.data\mirror_tracker.json (the list of styles the tracker has seen).
 
 
@@ -82,7 +93,7 @@ nothing and says so in the log.
 
 ## Building From Source
 Visual Studio 2022 (x64 tools): run `src\build.bat`, which produces `mirror.asi`.
-The other files of the release are in `package/`.
+The other files of the release (installer, data, scripts) are in `package/`.
 sites.h holds the 8 script locations (24 bytes before each value, used to
 recognise the place, and the original 4-byte value).
 
