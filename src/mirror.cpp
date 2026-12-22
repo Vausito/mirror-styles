@@ -76,19 +76,23 @@ static bool readConfig() {
 }
 
 // ---------------------------------------------------------------- finding the catalogs in memory
+// Copies memory without ever raising an exception: false if any byte is not readable. A plain read under __try is not
+// enough here: LMB and VODKA log every access violation before __except sees it (1.0.0 flooded their logs that way).
+static bool peek(const void* src, void* dst, size_t n) {
+    SIZE_T got = 0; return ReadProcessMemory(GetCurrentProcess(), src, dst, n, &got) && got == n;
+}
 static bool isShop(unsigned char* b, size_t size) {
-    if (size < g_shopOff + 48) return false;
-    __try { return memcmp(b + g_shopOff, g_shopSig, 48) == 0; } __except (EXCEPTION_EXECUTE_HANDLER) { return false; }
+    unsigned char x[48];
+    return size >= g_shopOff + 48 && peek(b + g_shopOff, x, 48) && memcmp(x, g_shopSig, 48) == 0;
 }
 static bool isPrices(unsigned char* b, size_t size) {
     if (g_priceSig.empty()) return false;
-    __try {
-        for (size_t o : g_priceSig) {
-            if (size < o + 4) return false;
-            if (memcmp(b + o, SALON, 4) != 0 && memcmp(b + o, MIRROR, 4) != 0) return false;
-        }
-        return true;
-    } __except (EXCEPTION_EXECUTE_HANDLER) { return false; }
+    for (size_t o : g_priceSig) {
+        unsigned char x[4];
+        if (size < o + 4 || !peek(b + o, x, 4)) return false;
+        if (memcmp(x, SALON, 4) != 0 && memcmp(x, MIRROR, 4) != 0) return false;
+    }
+    return true;
 }
 
 // a memory region that starts with the catalog file (the game loads it as-is)
@@ -100,7 +104,8 @@ static unsigned char* findRegion(bool (*match)(unsigned char*, size_t), const ch
             && match(b, mbi.RegionSize)) { n++; if (!res) res = b; }
         unsigned char* next = b + mbi.RegionSize; if (next <= addr) break; addr = next;
     }
-    if (n != 1) { logf("%s: %d region(s) found, nothing written", what, n); return 0; }
+    if (n > 1) logf("%s: %d copies found, nothing written", what, n);
+    if (n != 1) return 0;
     logf("%s found at %p", what, res);
     return res;
 }
@@ -169,7 +174,7 @@ static bool buildLists() {
 }
 
 static bool listStillOurs(const List& L) {
-    __try { return *L.header == (unsigned long long)L.buf; } __except (EXCEPTION_EXECUTE_HANDLER) { return false; }
+    unsigned long long a; return peek(L.header, &a, 8) && a == (unsigned long long)L.buf;
 }
 
 // ---------------------------------------------------------------- free at the mirror (idempotent)
@@ -228,23 +233,32 @@ static DWORD WINAPI catalogThread(LPVOID) {
     if (!readConfig()) return 0;
     FILETIME seen = {0, 0};
     bool tariffsDone = false; DWORD pricesSeenAt = 0, shopSeenAt = 0;
+    // searching the whole memory: every 5 s while a catalog is missing, every 30 s after 5 minutes
+    DWORD missingSince = GetTickCount(), lastSearch = missingSince - 5000;
     for (;;) {
+        DWORD now = GetTickCount();
+        bool search = now - lastSearch >= (now - missingSince < 300000 ? 5000u : 30000u);
         // lists: 5 s after the shop catalog shows up (not while it is loading)
         if (!g_built) {
-            if (!stillThere(g_shop, isShop)) { g_shop = findRegion(isShop, "shop catalog"); shopSeenAt = g_shop ? GetTickCount() : 0; }
-            else if (GetTickCount() - shopSeenAt > 5000) g_built = buildLists();
+            if (!stillThere(g_shop, isShop)) {
+                g_shop = 0; shopSeenAt = 0;
+                if (search) { lastSearch = now; g_shop = findRegion(isShop, "shop catalog"); if (g_shop) shopSeenAt = GetTickCount(); }
+            } else if (GetTickCount() - shopSeenAt > 5000) g_built = buildLists();
         } else {
             for (auto& kv : g_lists) {  // the game put its own list back (catalog reloaded): start over
                 if (!listStillOurs(kv.second)) {
                     logf("%s: list reset by the game, rebuilding", kv.first.c_str());
                     for (auto& k2 : g_lists) k2.second.header = 0;
-                    g_built = false; g_shop = 0; break;
+                    g_built = false; g_shop = 0; missingSince = now; break;
                 }
             }
         }
         // mirror tariff + price 0 for the Magazine styles and the styles already tracked
         if (!tariffsDone && !pricesSeenAt) {
-            if (!stillThere(g_prices, isPrices)) g_prices = findRegion(isPrices, "price catalog");
+            if (!stillThere(g_prices, isPrices)) {
+                g_prices = 0;
+                if (search) { lastSearch = now; g_prices = findRegion(isPrices, "price catalog"); }
+            }
             if (g_prices) { pricesSeenAt = GetTickCount(); logf("price catalog seen: tariffs in 5 s"); }
         }
         if (!tariffsDone && pricesSeenAt && GetTickCount() - pricesSeenAt > 5000) {
@@ -274,68 +288,91 @@ static const int N = sizeof g_sites / sizeof g_sites[0];
 static const unsigned char PATCH[4] = {0x1e,0x0f,0x3c,0xad};
 static const ULONG_PTR CODE = 0x182;  // script file offset of the code section
 
+static const ULONG_PTR SPAN = CODE + 0x9bbfb4 + 4;  // bytes from the base to the last one checked (last of g_sites)
+
 // 0 = not this script; 1 = original; 2 = patched; 3 = mixed
 static int state(unsigned char* base) {
     int o = 0, c = 0;
-    __try {
-        if (*(unsigned short*)(base + CODE + g_sites[0].code - 24) != *(const unsigned short*)g_sites[0].before) return 0;
-        for (int s = 0; s < N; s++) {
-            unsigned char* p = base + CODE + g_sites[s].code;
-            if (memcmp(p - 24, g_sites[s].before, 24) != 0) return 0;
-            if (memcmp(p, g_sites[s].orig, 4) == 0) o++; else if (memcmp(p, PATCH, 4) == 0) c++; else return 0;
-        }
-    } __except (EXCEPTION_EXECUTE_HANDLER) { return 0; }
+    for (int s = 0; s < N; s++) {
+        unsigned char x[28];
+        if (!peek(base + CODE + g_sites[s].code - 24, x, 28) || memcmp(x, g_sites[s].before, 24) != 0) return 0;
+        if (memcmp(x + 24, g_sites[s].orig, 4) == 0) o++; else if (memcmp(x + 24, PATCH, 4) == 0) c++; else return 0;
+    }
     return o == N ? 1 : c == N ? 2 : 3;
 }
 
-// the script is not always at the start of a reservation: try every aligned address of private RW regions
-static unsigned char* find(int* st, ULONG_PTR step) {
-    unsigned char* a = 0; unsigned char* res = 0; int n = 0; MEMORY_BASIC_INFORMATION m;
-    while (VirtualQuery(a, &m, sizeof m) == sizeof m) {
-        if (m.State == MEM_COMMIT && m.Type == MEM_PRIVATE && (m.Protect & (PAGE_READWRITE | PAGE_EXECUTE_READWRITE))
-            && !(m.Protect & PAGE_GUARD)) {
-            unsigned char* end = (unsigned char*)m.BaseAddress + m.RegionSize;
-            unsigned char* b = (unsigned char*)(((ULONG_PTR)m.BaseAddress + step - 1) & ~(step - 1));
-            for (; b < end; b += step) { int x = state(b); if (x) { n++; res = b; *st = x; } }
-        }
-        unsigned char* nx = (unsigned char*)m.BaseAddress + m.RegionSize; if (nx <= a) break; a = nx;
-    }
-    return n == 1 ? res : 0;
-}
-
-static bool originalAt(unsigned char* b) {
-    MEMORY_BASIC_INFORMATION m;
-    if (VirtualQuery(b + CODE + g_sites[N - 1].code, &m, sizeof m) != sizeof m || m.State != MEM_COMMIT) return false;
-    if (VirtualQuery(b, &m, sizeof m) != sizeof m || m.State != MEM_COMMIT) return false;
-    return state(b) == 1;
-}
-static void patchAt(unsigned char* b, DWORD t0) {
+static void patch(unsigned char* b, DWORD t0) {
     __try { for (int s = 0; s < N; s++) memcpy(b + CODE + g_sites[s].code, PATCH, 4); }
     __except (EXCEPTION_EXECUTE_HANDLER) { logf("hair rule: write error"); return; }
     logf("hair rule: script patched at %p, %lu ms after plugin load: %s", b, GetTickCount() - t0, state(b) == 2 ? "OK" : "UNEXPECTED");
 }
 
-// keeps watching: if the game reloads the script (same address or elsewhere), patch it again.
-// Patching WHILE the game loads the script crashes it, so wait until it has been intact for 5 s.
+// Goes through the whole memory once. A place is only looked at when everything from it to the last byte we check is
+// committed, readable and not a guard page (a script can span several neighbouring regions). Reading past the end of a
+// region is what 1.0.0 did wrong: access violations, and it used up the stack guard pages of other threads.
+struct Found { unsigned char *original, *other; int originals, others; };
+static Found search() {
+    Found r = {}; MEMORY_BASIC_INFORMATION m; const ULONG_PTR step = 0x100000; const DWORD readable =
+        PAGE_READWRITE | PAGE_EXECUTE_READWRITE | PAGE_READONLY | PAGE_EXECUTE_READ | PAGE_WRITECOPY | PAGE_EXECUTE_WRITECOPY;
+    ULONG_PTR a = 0, end = 0, next = 0; unsigned regions = 0;  // [.., end) = readable run so far, next = next place in it
+    while (VirtualQuery((void*)a, &m, sizeof m) == sizeof m) {
+        ULONG_PTR b = (ULONG_PTR)m.BaseAddress, e = b + m.RegionSize;
+        if (e <= a) break;
+        if (m.State == MEM_COMMIT && m.Type == MEM_PRIVATE && (m.Protect & readable) && !(m.Protect & PAGE_GUARD)) {
+            if (b != end) next = (b + step - 1) & ~(step - 1);  // a new run starts here
+            end = e;
+            for (; next + SPAN <= end; next += step) {
+                int x = state((unsigned char*)next);
+                if (x == 1) { r.originals++; r.original = (unsigned char*)next; }
+                else if (x) { r.others++; r.other = (unsigned char*)next; }
+            }
+        }
+        a = e;
+        if (++regions % 4096 == 0) Sleep(1);  // let the game's own memory calls through
+    }
+    return r;
+}
+
+// Watches a few known places (cheap) and searches the whole memory only when needed:
+//  - script not found: every 5 s, then every 30 s after 5 minutes;
+//  - script found: once a minute, in case the game loads a new copy elsewhere while the old one stays in memory.
+// Writing WHILE the game loads the script crashes it, so a copy must stay original for 5 s before it is patched.
+struct Place { unsigned char* at; int st; DWORD since; bool told; };
 static DWORD WINAPI thread(LPVOID) {
-    DWORD t0 = GetTickCount(), lastScan = 0, since = 0;
-    unsigned char* usual = (unsigned char*)0x230A000000ULL;  // where the game usually puts it
-    unsigned char* target = 0;                              // original script seen here, waiting
+    const DWORD t0 = GetTickCount();
+    Place p[8] = {{(unsigned char*)0x230A000000ULL}};  // where the script usually loads
+    int n = 1; DWORD lastSearch = t0 - 5000, lostAt = t0; bool present = false, ever = false, told = false;
     for (;;) {
-        unsigned char* found = 0;
-        if (originalAt(target ? target : usual)) found = target ? target : usual;
-        else if (GetTickCount() - lastScan > 1000) {
-            lastScan = GetTickCount();
-            int st = 0; unsigned char* b = find(&st, 0x100000);
-            if (b && st == 1) found = b;
+        DWORD now = GetTickCount(); bool here = false, waiting = false;
+        for (int i = 0; i < n; i++) {
+            int st = state(p[i].at);
+            if (st != p[i].st) {
+                p[i].st = st; p[i].since = now; p[i].told = false;
+                if (st == 1) logf("hair rule: original script found at %p, patching in 5 s", p[i].at);
+            } else if (st == 1 && now - p[i].since >= 5000) {
+                patch(p[i].at, t0); p[i].st = state(p[i].at); p[i].since = now;
+            } else if (st == 3 && !p[i].told && now - p[i].since >= 10000) {
+                p[i].told = true; logf("hair rule: script at %p is partly changed (another mod?): not touching it", p[i].at);
+            }
+            if (p[i].st) here = true;
+            if (p[i].st == 1) waiting = true;
         }
-        if (found) {
-            if (found != target) { target = found; since = GetTickCount(); logf("hair rule: original script seen at %p, patching in 5 s", found); }
-            else if (GetTickCount() - since >= 5000) { patchAt(target, t0); since = GetTickCount(); }
-        } else if (target && state(target) != 1) {
-            since = GetTickCount();  // patched, or being rewritten: restart the wait if the original comes back
+        if (present && !here) lostAt = now;
+        present = here; if (here) ever = true;
+        DWORD every = present ? 60000 : now - lostAt < 300000 ? 5000 : 30000;
+        if (!waiting && now - lastSearch >= every) {
+            Found f = search(); lastSearch = GetTickCount();
+            // more than one original copy: cannot tell which one the game uses, so wait for the next search
+            unsigned char* a = f.originals == 1 ? f.original : !present && !f.originals && f.others == 1 ? f.other : 0;
+            for (int i = 0; i < n; i++) if (p[i].at == a) a = 0;  // already watched
+            if (a) {
+                int i = n; if (n < 8) n++; else for (i = 1; i < 7 && p[i].st; i++) {}  // full: reuse a place left empty
+                p[i] = {a};
+                continue;
+            }
         }
-        Sleep(20);
+        if (!ever && !told && now - t0 > 180000) { told = true; logf("hair rule: script not found after 3 minutes (not in a save yet, or other game version)"); }
+        Sleep(waiting ? 20 : 250);
     }
 }
 }  // namespace hairrule
@@ -348,7 +385,7 @@ BOOL WINAPI DllMain(HINSTANCE h, DWORD r, LPVOID) {
         g_logPath = std::string(g_dir) + "mirror.log";
         g_cfgPath = std::string(g_dir) + "mirror.txt";
         g_trackerPath = std::string(g_dir) + "..\\scripts\\.data\\mirror_tracker.json";
-        logf("Mirror Styles loaded");
+        logf("Mirror Styles 1.0.1 loaded");
         CloseHandle(CreateThread(0, 0, catalogThread, 0, 0, 0));
         CloseHandle(CreateThread(0, 0, hairrule::thread, 0, 0, 0));
     }

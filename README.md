@@ -4,15 +4,17 @@ GTA VI single-player mod (VISE plugin).
 
 ![Hairstyle at the mirror](screenshots/mirror-hairstyle.webp)
 
-**Download:** see [Releases](../../releases) (`Mirror-Styles-1.0.0.zip`, with checksums).
+**Download:** see [Releases](../../releases) (`Mirror-Styles-1.0.1.zip`, with checksums).
 
-The safehouse mirror normally only lets you trim or shave. With this mod, every
-hairstyle, beard and makeup you have bought at a salon or barber shows up at the
+The safehouse mirror normally only lets you trim or shave. With this mod, the
+hairstyles, beards and makeup you buy at a salon or barber stay available at the
 safehouse mirror, and you can switch between them for free, as often as you like.
 
   * Lucia: hairstyles and makeup. Jason: hairstyles and beards.
   * Magazine styles you have unlocked (by scanning the magazine) are included.
-  * A style you buy shows up at the mirror right away, no restart needed.
+  * A style you buy shows up at the mirror within about 20 seconds, no restart needed.
+  * Styles bought before installing the mod: only the ones you are wearing are found
+    (see Known Limits).
   * No more "Current hair is too short": long styles can be picked after short ones.
   * Nothing is unlocked that you have not bought or unlocked yourself.
 
@@ -47,8 +49,8 @@ By hand:
        scripts\lib\mirror_candidates.luau
 
 Then start the game, load your save, and go to a safehouse mirror.
-The tracker checks your inventory every 2 seconds. Styles you already owned before
-installing are picked up within about 20 seconds of loading your save.
+The styles you are wearing are picked up within about 20 seconds of loading your
+save, and so is every style you buy from then on.
 
 
 ## Uninstall
@@ -88,9 +90,28 @@ nothing and says so in the log.
 
 ## Known Limits
   * Only works with game version 1.0.2.1.
+  * Styles bought before installing the mod: the game only remembers the style each
+    character is wearing, not the ones they wore before. So the mod finds the styles
+    you have on, and every style you buy after installing. Older ones have to be
+    bought once more, then they stay at the mirror.
+  * After buying a style, keep it on for about 20 seconds before buying the next one,
+    so the mod has time to note it.
   * Hair colours and creative styles are not added (the mirror has no category
     for them).
   * Mods that also change the mirror shop or the "shared" script may conflict.
+  * Wardrobe Studio rebuilds the game's shop catalog, so the two mods most likely do
+    not work together (not tested).
+
+
+## Changes In 1.0.1
+  * Fixed: the plugin searched the whole game memory every second, even when its work
+    was done, and read past the end of memory regions. LMB and VODKA write each of
+    those reads to their log (0xc0000005 at mirror.asi), which could cause stutter and
+    huge logs. It now checks one known place and searches at most once a minute.
+  * Fixed: the "too short" rule could come back if the game loaded its script again at
+    another address.
+  * README corrected: styles bought before installing the mod are not found, except the
+    ones you are wearing.
 
 
 ## Building From Source
