@@ -4,7 +4,7 @@ GTA VI single-player mod (VISE plugin).
 
 ![Mirror Styles](screenshots/cover.png)
 
-**Download:** see [Releases](../../releases) (`Mirror-Styles-1.0.1.zip`, with checksums).
+**Download:** see [Releases](../../releases) (`Mirror-Styles-1.0.2.zip`, with checksums).
 
 ![Hairstyle at the mirror](screenshots/mirror-hairstyle.webp)
 
@@ -63,8 +63,8 @@ scripts\.data\mirror_tracker.json (the list of styles the tracker has seen).
 
 ## Files And Logs
   plugins\mirror.asi                 the plugin (C++, source in the "source" folder)
-  plugins\mirror.txt                 data: where the mirror lists and prices are in the
-                                     game's catalogs (v1.0.2.1). Do not edit.
+  plugins\mirror.txt                 data: the styles and the mirror list each one goes in.
+                                     Do not edit.
   plugins\mirror.log                 log, written by the plugin
   scripts\mirror_tracker.luau        notes which salon / barber styles you own
   scripts\lib\mirror_candidates.luau the 254 styles it watches
@@ -77,10 +77,11 @@ nothing and says so in the log.
 
 
 ## How It Works
-  1. The game keeps its shop catalog in memory exactly as it is on disk. The
-     mirror is one of its "shops", with a short list per category. The plugin
-     copies each list to its own memory, adds the Magazine styles and the styles
-     you own, and points the game to the new list. New purchases are appended live.
+  1. The mirror is one of the "shops" of the game's shop catalog, with a short list
+     per category. The plugin finds the catalog the game is really using (another mod
+     can load its own), copies each list to its own memory, adds the Magazine styles
+     and the styles you own, and points the game to the new list. New purchases are
+     appended live.
   2. The mirror only applies styles that use the mirror's (free) tariff. For the
      styles added, the salon tariff is switched to the mirror tariff and its
      price set to 0 in the price catalog in memory.
@@ -101,8 +102,21 @@ nothing and says so in the log.
   * Hair colours and creative styles are not added (the mirror has no category
     for them).
   * Mods that also change the mirror shop or the "shared" script may conflict.
-  * Wardrobe Studio rebuilds the game's shop catalog, so the two mods most likely do
-    not work together (not tested).
+  * Wardrobe Studio: works with it since 1.0.2 (tested in game with Wardrobe Studio
+    1.0.8 and VISE 0.9.7, on VODKA).
+  * ExtendedShops: not tested in game together yet. The extra styles it adds to the
+    shops are not added to the mirror, only the game's own styles are.
+
+
+## Changes In 1.0.2
+  * Fixed: with a mod that loads its own shop catalog (Wardrobe Studio), the bought
+    styles could be missing from the mirror ("copies found, nothing written" in
+    mirror.log). The plugin now uses the catalogs the game itself is using, for the
+    lists and for the prices, instead of fixed positions in the original files.
+  * No more search of the whole memory for the catalogs.
+  * If another mod adds its own styles to the mirror, both are kept.
+  * Making a style free at the mirror no longer changes the price of styles added to the
+    shops by other mods.
 
 
 ## Changes In 1.0.1
