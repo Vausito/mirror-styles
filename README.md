@@ -4,7 +4,7 @@ GTA VI single-player mod (VISE plugin).
 
 ![Mirror Styles](screenshots/cover.png)
 
-**Download:** see [Releases](../../releases) (`Mirror-Styles-1.0.2.zip`, with checksums).
+**Download:** see [Releases](../../releases) (`Mirror-Styles-1.0.3.zip`, with checksums).
 
 ![Hairstyle at the mirror](screenshots/mirror-hairstyle.webp)
 
@@ -88,7 +88,8 @@ nothing and says so in the log.
   3. The "too short" message comes from a length check in the game's "shared"
      script. The plugin changes 8 values there so the check never finds the worn
      hair piece. It waits until the script has fully loaded (5 seconds intact
-     in memory) before touching it.
+     in memory) before touching it. To find it, the plugin asks the game where it
+     is, and searches the memory only when it gets no answer.
 
 
 ## Known Limits
@@ -106,6 +107,17 @@ nothing and says so in the log.
     1.0.8 and VISE 0.9.7, on VODKA).
   * ExtendedShops: not tested in game together yet. The extra styles it adds to the
     shops are not added to the mirror, only the game's own styles are.
+
+
+## Changes In 1.0.3
+  * Fixed: on some setups "Current hair is too short" could still show up, with "script
+    not found" in mirror.log. The game can put its script at an address where the mod did
+    not look. The mod now asks the game where the script is, and does a finer search of
+    the memory if it gets no answer. The mirror lists and prices did not have this problem.
+  * If the script is not as expected (another game version, or changed by another mod),
+    mirror.log now says so. The mod still leaves it alone in that case.
+  * Tested in game on LMB and VODKA. The fix itself was checked outside the game only: no
+    setup with the problem has tried this version yet.
 
 
 ## Changes In 1.0.2
@@ -134,7 +146,7 @@ nothing and says so in the log.
 Visual Studio 2022 (x64 tools): run `src\build.bat`, which produces `mirror.asi`.
 The other files of the release (installer, data, scripts) are in `package/`.
 sites.h holds the 8 script locations (24 bytes before each value, used to
-recognise the place, and the original 4-byte value).
+recognise the place, and the original 4-byte value). find_shared.h finds the script in memory.
 
 
 ## Disclaimer

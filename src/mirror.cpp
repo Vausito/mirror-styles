@@ -18,6 +18,7 @@
 // Tracker data: ..\scripts\.data\mirror_tracker.json (written by VISE storage).
 #include <windows.h>
 #include <psapi.h>
+#include <tlhelp32.h>
 #include <stdio.h>
 #include <string.h>
 #include <stdlib.h>
@@ -303,6 +304,7 @@ static const unsigned char PATCH[4] = {0x1e,0x0f,0x3c,0xad};
 static const ULONG_PTR CODE = 0x182;  // script file offset of the code section
 
 static const ULONG_PTR SPAN = CODE + 0x9bbfb4 + 4;  // bytes from the base to the last one checked (last of g_sites)
+static const ULONG_PTR FIRST = CODE + 0x754309 - 24;     // ... and to the first one
 
 // 0 = not this script; 1 = original; 2 = patched; 3 = mixed
 static int state(unsigned char* base) {
@@ -321,41 +323,19 @@ static void patch(unsigned char* b, DWORD t0) {
     logf("hair rule: script patched at %p, %lu ms after plugin load: %s", b, GetTickCount() - t0, state(b) == 2 ? "OK" : "UNEXPECTED");
 }
 
-// Goes through the whole memory once. A place is only looked at when everything from it to the last byte we check is
-// committed, readable and not a guard page (a script can span several neighbouring regions). Reading past the end of a
-// region is what 1.0.0 did wrong: access violations, and it used up the stack guard pages of other threads.
-struct Found { unsigned char *original, *other; int originals, others; };
-static Found search() {
-    Found r = {}; MEMORY_BASIC_INFORMATION m; const ULONG_PTR step = 0x100000; const DWORD readable =
-        PAGE_READWRITE | PAGE_EXECUTE_READWRITE | PAGE_READONLY | PAGE_EXECUTE_READ | PAGE_WRITECOPY | PAGE_EXECUTE_WRITECOPY;
-    ULONG_PTR a = 0, end = 0, next = 0; unsigned regions = 0;  // [.., end) = readable run so far, next = next place in it
-    while (VirtualQuery((void*)a, &m, sizeof m) == sizeof m) {
-        ULONG_PTR b = (ULONG_PTR)m.BaseAddress, e = b + m.RegionSize;
-        if (e <= a) break;
-        if (m.State == MEM_COMMIT && m.Type == MEM_PRIVATE && (m.Protect & readable) && !(m.Protect & PAGE_GUARD)) {
-            if (b != end) next = (b + step - 1) & ~(step - 1);  // a new run starts here
-            end = e;
-            for (; next + SPAN <= end; next += step) {
-                int x = state((unsigned char*)next);
-                if (x == 1) { r.originals++; r.original = (unsigned char*)next; }
-                else if (x) { r.others++; r.other = (unsigned char*)next; }
-            }
-        }
-        a = e;
-        if (++regions % 4096 == 0) Sleep(1);  // let the game's own memory calls through
-    }
-    return r;
-}
+#include "find_shared.h"
 
-// Watches a few known places (cheap) and searches the whole memory only when needed:
-//  - script not found: every 5 s, then every 30 s after 5 minutes;
-//  - script found: once a minute, in case the game loads a new copy elsewhere while the old one stays in memory.
+// Watches a few known places (cheap) and looks for the script elsewhere (find_shared.h) until it is found, then now and then in
+// case the game loads a new copy elsewhere while the old one stays in memory.
 // Writing WHILE the game loads the script crashes it, so a copy must stay original for 5 s before it is patched.
+#ifndef LATE
+#define LATE 180000u  // when the log says that the script was not found (shorter in the test bench)
+#endif
 struct Place { unsigned char* at; int st; DWORD since; bool told; };
 static DWORD WINAPI thread(LPVOID) {
     const DWORD t0 = GetTickCount();
     Place p[8] = {{(unsigned char*)0x230A000000ULL}};  // where the script usually loads
-    int n = 1; DWORD lastSearch = t0 - 5000, lostAt = t0; bool present = false, ever = false, told = false;
+    int n = 1; DWORD lostAt = t0; Finder find = {t0 - 2000, t0 - 5000}; bool present = false, ever = false, told = false;
     for (;;) {
         DWORD now = GetTickCount(); bool here = false, waiting = false;
         for (int i = 0; i < n; i++) {
@@ -373,11 +353,7 @@ static DWORD WINAPI thread(LPVOID) {
         }
         if (present && !here) lostAt = now;
         present = here; if (here) ever = true;
-        DWORD every = present ? 60000 : now - lostAt < 300000 ? 5000 : 30000;
-        if (!waiting && now - lastSearch >= every) {
-            Found f = search(); lastSearch = GetTickCount();
-            // more than one original copy: cannot tell which one the game uses, so wait for the next search
-            unsigned char* a = f.originals == 1 ? f.original : !present && !f.originals && f.others == 1 ? f.other : 0;
+        if (!waiting) if (unsigned char* a = find.look(present, now - lostAt)) {
             for (int i = 0; i < n; i++) if (p[i].at == a) a = 0;  // already watched
             if (a) {
                 int i = n; if (n < 8) n++; else for (i = 1; i < 7 && p[i].st; i++) {}  // full: reuse a place left empty
@@ -385,7 +361,8 @@ static DWORD WINAPI thread(LPVOID) {
                 continue;
             }
         }
-        if (!ever && !told && now - t0 > 180000) { told = true; logf("hair rule: script not found after 3 minutes (not in a save yet, or other game version)"); }
+        if (find.unknown()) logf("hair rule: script at %p is not as expected: other game version or another mod, not touching it", find.said);
+        if (!ever && !told && now - t0 > LATE) { told = true; logf("hair rule: script not found after 3 minutes (not in a save yet, or other game version); asked the game %u times, a script was running %u times", g_asked, g_running); }
         Sleep(waiting ? 20 : 250);
     }
 }
@@ -399,7 +376,7 @@ BOOL WINAPI DllMain(HINSTANCE h, DWORD r, LPVOID) {
         g_logPath = std::string(g_dir) + "mirror.log";
         g_cfgPath = std::string(g_dir) + "mirror.txt";
         g_trackerPath = std::string(g_dir) + "..\\scripts\\.data\\mirror_tracker.json";
-        logf("Mirror Styles 1.0.2 loaded");
+        logf("Mirror Styles 1.0.3 loaded");
         CloseHandle(CreateThread(0, 0, catalogThread, 0, 0, 0));
         CloseHandle(CreateThread(0, 0, hairrule::thread, 0, 0, 0));
     }
