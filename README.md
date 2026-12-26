@@ -107,6 +107,10 @@ nothing and says so in the log.
     1.0.8 and VISE 0.9.7, on VODKA).
   * ExtendedShops: not tested in game together yet. The extra styles it adds to the
     shops are not added to the mirror, only the game's own styles are.
+  * Modmee Character Editor: if your new hair or makeup doesn't stay, press F5 and choose
+    "Return to Defaults", then "Follow game hairstyle" for hair, and "Return to Defaults"
+    for makeup. This worked for one player, but it also removed Lucia's eyebrows, and the
+    preview can still show the old hairstyle.
 
 
 ## Changes In 1.0.3
